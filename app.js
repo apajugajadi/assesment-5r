@@ -3184,9 +3184,11 @@ function tlFormHTML(x){
     :'';
   // (P-verif-asesor) TL tidak lagi bisa pilih "Close" sendiri — begitu dikirim, server otomatis
   // menurunkan jadi "Menunggu Verifikasi" dan masuk ke inbox "Temuan Saya" asesor pembuat untuk
-  // disetujui/ditolak sendiri. Opsi Close cuma ditampilkan kalau temuan ini KEBETULAN sudah Close
-  // dari data lama, supaya statusnya tetap kebaca — bukan supaya bisa dipilih ulang.
-  const statusOpts=`<option ${st==='Open'?'selected':''}>Open</option><option ${st==='Menunggu Verifikasi'?'selected':''}>Menunggu Verifikasi</option>${st==='Close'?'<option selected>Close</option>':''}`;
+  // disetujui/ditolak sendiri (lihat _paksaMenungguJikaTL di code.gs). Admin TIDAK dibatasi ini
+  // (dipakai bareng di layar yang sama) — opsi Close tetap muncul untuk admin, atau untuk TL kalau
+  // temuan ini KEBETULAN sudah Close dari data lama (supaya statusnya tetap kebaca).
+  const isAdminCaller=getAuth().role==='admin';
+  const statusOpts=`<option ${st==='Open'?'selected':''}>Open</option><option ${st==='Menunggu Verifikasi'?'selected':''}>Menunggu Verifikasi</option>${(isAdminCaller||st==='Close')?`<option ${st==='Close'?'selected':''}>Close</option>`:''}`;
   return `<div class="card">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
       <h3 style="margin:0;font-size:16px">Tindak Lanjut</h3>
