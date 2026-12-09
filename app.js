@@ -723,12 +723,12 @@ function _panduanRole(role){
       '<b>Kelola Formulir & Butir Audit</b> — atur area pemeriksaan, formulir per lokasi, foto standar, dan target nilai. Setelah mengubah, tekan "Sinkronkan Formulir ke Seluruh Asesor" agar perubahan diterima seluruh asesor.',
       '<b>Kelola Asesor</b> — daftarkan akun asesor baru, reset kata sandi, serta mengaktifkan atau menonaktifkan akun.',
       '<b>Tindak Lanjut Temuan</b> — buka temuan (5R atau Safety) dari PU mana pun. Isi Penyebab/Target Penyelesaian (khusus 5R), Deskripsi Perbaikan, Tanggal, dan Foto After.',
-      'Set status <b>Menunggu Verifikasi</b> sebagai penanda "sudah dikerjakan, tinggal tunggu balasan asesor". Begitu asesor konfirmasi sesuai (via WA), ubah manual jadi <b>Close</b>. Kalau belum sesuai, balikin ke <b>Open</b> dan catat alasannya.',
+      'Set status <b>Menunggu Verifikasi</b> setelah perbaikan selesai — temuan otomatis masuk ke inbox "Temuan Saya" milik asesor pembuat untuk disetujui/ditolak langsung lewat app (Admin/tim TL tidak bisa langsung Close sendiri).',
       '<b>Memantau</b> — Dashboard Nilai, Dashboard Safety (K3), dan Dashboard Analisis Temuan. Perhatikan penanda "temuan mandek lebih dari 7 hari".'
     ],
     faq:[
-      ['Siapa yang menutup temuan?','Admin — setelah mengonfirmasi langsung ke asesor pembuat temuan (di luar aplikasi, misal WhatsApp).'],
-      ['Asesor bisa menutup sendiri temuannya?','Tidak lagi. Asesor hanya melihat status & foto before/after lewat menu "Temuan Saya" (read-only) — keputusan Close sepenuhnya di tangan Admin.'],
+      ['Siapa yang menutup temuan?','Asesor pembuat temuan itu sendiri — lewat menu "Temuan Saya", setelah tim TL mengirim status Menunggu Verifikasi.'],
+      ['Asesor bisa menutup sendiri temuannya?','Bisa. Asesor melihat foto before/after lewat menu "Temuan Saya" lalu menekan Setujui (jadi Close) atau Tolak (balik ke Open + wajib isi alasan, tim TL akan merevisi).'],
       ['Bagaimana menghapus data uji sebelum penggunaan resmi?','Melalui editor Apps Script — jalankan fungsi cleanseData atau cleanseDataByPeriode (bisa difilter per Tahun+Periode). Lihat dokumen DEPLOY_V2.']
     ]
   };
@@ -740,8 +740,7 @@ function _panduanRole(role){
       'Setiap aspek bernilai rendah otomatis menjadi temuan. Untuk aspek yang memiliki jawaban <b>Tidak</b>, isi keterangan temuan dan lampirkan foto (wajib).',
       'Temuan keselamatan (K3) dapat dicatat kapan saja melalui tombol <b>⚠ Temuan Safety</b> pada kotak area. Foto wajib dilampirkan.',
       'Setelah seluruh area selesai, buka halaman Hasil dan tekan <b>Kirim ke Google</b>. Sesi terkunci setelah terkirim.',
-      'Buka menu <b>Temuan Saya</b> untuk memantau status (khusus lihat, tidak ada aksi). Status <b>Menunggu Verifikasi</b> berarti Admin sudah mengerjakan perbaikan dan akan segera menghubungi Anda.',
-      'Admin akan menghubungi Anda langsung (WhatsApp/telepon) untuk konfirmasi apakah perbaikan sudah sesuai. Cukup beri jawaban ke Admin — Admin yang akan mengubah status jadi <b>Close</b> di sistem.'
+      'Buka menu <b>Temuan Saya</b> untuk memantau status. Status <b>Menunggu Verifikasi</b> berarti tim Tindak Lanjut sudah mengerjakan perbaikan — cek foto before/after lalu tekan <b>Setujui</b> (temuan ditutup) atau <b>Tolak</b> (balik ke Open, isi alasan supaya tim TL tahu apa yang perlu direvisi).'
     ],
     faq:[
       ['Foto wajib untuk apa saja?','Untuk setiap aspek yang memiliki jawaban "Tidak", dan untuk setiap temuan keselamatan (K3).'],
@@ -3129,6 +3128,7 @@ function drawTL(){
       <div style="width:330px;flex-shrink:0;max-height:64vh;overflow:auto">${rows.map(x=>tlListItem(x,true)).join('')}</div>
       <div style="flex:1;min-width:0">${sel?tlFormHTML(sel):'<div class="card"><div class="empty" style="padding:30px 16px"><div class="ic">👈</div>Pilih temuan di daftar kiri.</div></div>'}</div>
     </div>`;
+    if(sel)_tlAutoLoadFotoInline(sel);
   }else{
     b.innerHTML=bar+rows.map(x=>tlListItem(x,false)).join('');
   }
@@ -3166,6 +3166,7 @@ function tlSelect(id){
   else{
     const x=tlRows().find(r=>tlId(r)===id);if(!x)return;
     $('#modal-root').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">${tlFormHTML(x)}</div></div>`;
+    _tlAutoLoadFotoInline(x);
   }
 }
 function tlFormHTML(x){
@@ -3173,14 +3174,19 @@ function tlFormHTML(x){
   const catV=tlV(x,'Catatan Verifikasi');
   const tipe=isSafety?'safety':'temuan';
   const draftFoto=(TL_DRAFT[id]||{})['Foto Perbaikan (DataURL)'];
-  // (P-foto-drive) Selalu coba tombol lihat-langsung dulu kalau ADA kemungkinan foto (dari kolom
-  // DataURL ataupun folder Drive sesi) — link folder Drive cuma muncul di dalam viewer sebagai
-  // jalan terakhir kalau server benar-benar tidak menemukan foto spesifik temuan ini.
+  // (P-foto-inline) Foto tampil langsung di form (ukuran proporsional, bukan ikon kecil),
+  // di-fetch otomatis on-demand ke #tl-foto-inline-<id> begitu form ini dirender — lihat
+  // _tlAutoLoadFotoInline(). Tetap cuma 1 fetch per finding yang dipilih (bukan semua baris),
+  // jadi tidak melanggar prinsip hemat payload _listTemuan/_listSafety.
   const adaKemungkinanFoto=x['_adaFotoTemuan']||x['_adaFotoPerbaikan']||x['Folder Foto'];
   const fotoBtn=adaKemungkinanFoto
-    ?`<button class="btn btn-ghost btn-sm btn-block" style="margin-bottom:8px" onclick="${isSafety?'viewSafetyPhoto':'viewFindingPhoto'}('${esc(id)}')">Lihat Foto Temuan${x['_adaFotoPerbaikan']?' & Perbaikan':''}</button>`
+    ?`<div id="tl-foto-inline-${cssid(id)}" style="margin-bottom:8px"><p class="hint">Memuat foto…</p></div>`
     :'';
-  const statusOpts=`<option ${st==='Open'?'selected':''}>Open</option><option ${st==='Menunggu Verifikasi'?'selected':''}>Menunggu Verifikasi</option><option ${st==='Close'?'selected':''}>Close</option>`;
+  // (P-verif-asesor) TL tidak lagi bisa pilih "Close" sendiri — begitu dikirim, server otomatis
+  // menurunkan jadi "Menunggu Verifikasi" dan masuk ke inbox "Temuan Saya" asesor pembuat untuk
+  // disetujui/ditolak sendiri. Opsi Close cuma ditampilkan kalau temuan ini KEBETULAN sudah Close
+  // dari data lama, supaya statusnya tetap kebaca — bukan supaya bisa dipilih ulang.
+  const statusOpts=`<option ${st==='Open'?'selected':''}>Open</option><option ${st==='Menunggu Verifikasi'?'selected':''}>Menunggu Verifikasi</option>${st==='Close'?'<option selected>Close</option>':''}`;
   return `<div class="card">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
       <h3 style="margin:0;font-size:16px">Tindak Lanjut</h3>
@@ -3203,7 +3209,7 @@ function tlFormHTML(x){
       <div class="photo-row" id="tl-fotop-row">${draftFoto?`<img src="${draftFoto}" class="photo-thumb" onclick="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Foto Perbaikan (DataURL)','');drawTLForm('${esc(id)}')">`:`<label class="photo-add">+<input type="file" accept="image/*" style="display:none" onchange="tlAddFotoP(this,'${esc(id)}','${isSafety?'safety':'temuan'}')"></label>`}</div>
       <p class="hint" style="margin-top:4px">Kosongkan bila tidak mengubah foto.</p></label>
     <label class="field"><span class="lbl">Status</span><select class="input" onchange="tlDraftSet('${esc(id)}','${tipe}','Status',this.value)">${statusOpts}</select>
-      <p class="hint" style="margin-top:4px"><b>Menunggu Verifikasi</b> = sudah dikerjakan, tunggu konfirmasi asesor via WA/telepon. Ubah ke <b>Close</b> setelah asesor konfirmasi sesuai; balikin ke <b>Open</b> bila belum sesuai (isi alasannya di bawah).</p></label>
+      <p class="hint" style="margin-top:4px">Set <b>Menunggu Verifikasi</b> setelah perbaikan selesai — otomatis masuk ke inbox "Temuan Saya" milik asesor pembuat, untuk disetujui (jadi <b>Close</b>) atau ditolak (balik ke <b>Open</b>) langsung lewat app.</p></label>
     <label class="field"><span class="lbl">Catatan Verifikasi / Alasan Dikembalikan</span><textarea class="input" style="min-height:50px" oninput="tlDraftSet('${esc(id)}','${tipe}','Catatan Verifikasi',this.value)" placeholder="Opsional — isi bila dikembalikan ke Open">${esc(catV)}</textarea></label>
     <div style="display:flex;gap:8px;margin-top:6px">
       <button class="btn btn-ghost btn-sm" style="flex:1" onclick="lihatRiwayatStatus('${esc(id)}')">Riwayat Status</button>
@@ -3214,7 +3220,32 @@ function tlFormHTML(x){
 }
 function drawTLForm(id){
   if(TL.view==='desktop'){drawTL();}
-  else{const x=tlRows().find(r=>tlId(r)===id);if(x)$('#modal-root').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">${tlFormHTML(x)}</div></div>`;}
+  else{
+    const x=tlRows().find(r=>tlId(r)===id);
+    if(x){$('#modal-root').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">${tlFormHTML(x)}</div></div>`;_tlAutoLoadFotoInline(x);}
+  }
+}
+// (P-foto-inline) Fetch on-demand foto before/after untuk SATU finding yang sedang
+// ditampilkan di form TL, lalu render proporsional (bukan tombol/ikon) ke dalam
+// #tl-foto-inline-<id>. Guard race condition: kalau user udah pindah pilihan (desktop)
+// atau tutup modal (mobile) sebelum fetch selesai, container ini sudah lenyap dari DOM
+// (diganti render baru dengan id berbeda) — jadi getElementById null, aman diabaikan.
+async function _tlAutoLoadFotoInline(x){
+  const id=tlId(x), isSafety=TL.tab==='safety';
+  if(!(x['_adaFotoTemuan']||x['_adaFotoPerbaikan']||x['Folder Foto']))return;
+  const elId='tl-foto-inline-'+cssid(id);
+  try{
+    const url=isSafety
+      ? SYNC_URL+'?action=safetyPhotos&safetyId='+encodeURIComponent(id)+'&secret='+encodeURIComponent(SYNC_SECRET)
+      : SYNC_URL+'?action=findingPhotos&findingId='+encodeURIComponent(id)+'&secret='+encodeURIComponent(SYNC_SECRET);
+    const out=await(await fetch(url)).json();
+    const el=document.getElementById(elId);if(!el)return; // sudah pindah/tutup sebelum selesai
+    if(!out.ok){el.innerHTML='<p class="hint">Gagal memuat foto.</p>';return;}
+    el.innerHTML=_sebelumFotoHTML(out)
+      +(out.fotoPerbaikan?`<div style="font-size:11px;font-weight:800;color:var(--muted);margin:8px 0 4px">SESUDAH / PERBAIKAN</div><img src="${out.fotoPerbaikan}" style="width:100%;border-radius:9px">`:'');
+  }catch(e){
+    const el=document.getElementById(elId);if(el)el.innerHTML='<p class="hint">Gagal memuat foto.</p>';
+  }
 }
 function tlAddFotoP(inp,id,type){
   const f=inp.files[0];if(!f)return;inp.value='';
@@ -3713,11 +3744,13 @@ async function unmarkAsStandard(id){
     }else alert('GAGAL membatalkan status.\n\nPenyebab: '+(out.error||'tidak diketahui'));
   }catch(e){alert('GAGAL memproses. Mohon periksa sinyal.\n\nRincian: '+e.message);}
 }
-/* ===== TEMUAN SAYA — READ-ONLY untuk asesor =====
-   Asesor HANYA melihat status & foto before/after temuan yang ia buat sendiri.
-   Tindak lanjut & verifikasi/penutupan (Open -> Menunggu Verifikasi -> Close) murni
-   wewenang Admin (modul Tindak Lanjut), setelah Admin konfirmasi manual ke asesor
-   via WA/telepon. Tidak ada draf/kirim di halaman ini. */
+/* ===== TEMUAN SAYA — inbox verifikasi untuk asesor =====
+   Tim TL mengerjakan perbaikan & kirim status "Menunggu Verifikasi" (server memaksa
+   status ini, TL tidak bisa langsung Close — lihat _paksaMenungguJikaTL di code.gs).
+   Asesor pembuat lalu melihat foto before/after di sini dan SENDIRI yang memutuskan:
+   Setujui (-> Close) atau Tolak (-> balik Open + wajib isi Catatan Verifikasi, TL
+   akan merevisi). Dipanggil lewat action=verifyFinding/verifySafetyFinding (sudah
+   ada di backend, divalidasi ulang di server: hanya pembuat temuan yang berwenang). */
 let _mfFindings=null,_mfSafety=null;
 let MF_FILTER='verif';
 let _asrPending=0; // jumlah temuan menunggu verifikasi (badge informatif)
@@ -3759,7 +3792,7 @@ function renderMyFindingsList(){
   const tab=(k,label)=>`<button class="${MF_FILTER===k?'on':''}" style="color:${MF_FILTER===k?'#fff':'var(--muted)'};background:${MF_FILTER===k?'var(--green)':'transparent'}" onclick="MF_FILTER='${k}';renderMyFindingsList()">${label}</button>`;
   b.innerHTML=`<div class="card">
     <h2>Temuan yang Anda Buat</h2>
-    <p class="hint">Tindak lanjut & verifikasi dikerjakan oleh <b>Admin</b> — Admin akan menghubungi Anda langsung untuk konfirmasi sebelum menutup temuan. Halaman ini hanya untuk memantau progres.</p>
+    <p class="hint">Tim Tindak Lanjut mengerjakan perbaikan lalu mengirim status <b>Menunggu Verifikasi</b> — giliran Anda cek foto before/after dan memutuskan Setujui atau Tolak langsung di sini.</p>
     <div class="seg" style="background:var(--concrete);margin:0">
       ${tab('verif','Menunggu Verifikasi'+(pend?` (${pend})`:''))}${tab('open','Terbuka')}${tab('close','Selesai')}
     </div>
@@ -3780,11 +3813,38 @@ function mfRow(x){
     <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${esc(x['Deskripsi']||'')}</div>
     ${x['Deskripsi Perbaikan']?`<div style="font-size:12px;background:#F7FAF8;border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:6px"><b>Tindak lanjut Admin:</b> ${esc(x['Deskripsi Perbaikan'])}${x['Tgl Perbaikan']?`<br><span style="color:var(--muted)">Tgl: ${esc((x['Tgl Perbaikan']||'').slice(0,10))}</span>`:''}</div>`:''}
     ${(x['_adaFotoTemuan']||x['_adaFotoPerbaikan']||x['Folder Foto'])?`<button class="btn btn-ghost btn-sm btn-block" style="margin-bottom:8px" onclick="viewBeforeAfter('${esc(id)}',${isSafety})">Lihat Foto Before / After</button>`:''}
-    ${st==='Menunggu Verifikasi'?`<div style="font-size:11px;color:var(--amber);font-weight:700">Admin menunggu konfirmasi Anda — Anda akan dihubungi langsung.</div>`:''}
-    ${st==='Open'?`<div style="font-size:11px;color:var(--muted)">${x['Catatan Verifikasi']?'Dikembalikan — menunggu revisi.':'Belum ditindaklanjuti.'}</div>`:''}
+    ${st==='Menunggu Verifikasi'?`<div style="font-size:11px;color:var(--amber);font-weight:700;margin-bottom:8px">Tim TL sudah kerjakan perbaikan — cek foto lalu putuskan di bawah.</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary btn-sm" style="flex:1;background:var(--green-400)" onclick="mfApprove('${esc(id)}',${isSafety})">✓ Setujui</button>
+        <button class="btn btn-ghost btn-sm" style="flex:1;color:var(--red)" onclick="mfReject('${esc(id)}',${isSafety})">✗ Tolak</button>
+      </div>`:''}
+    ${st==='Open'?`<div style="font-size:11px;color:var(--muted)">${x['Catatan Verifikasi']?'Dikembalikan — menunggu revisi. Alasan: '+esc(x['Catatan Verifikasi']):'Belum ditindaklanjuti.'}</div>`:''}
     ${st==='Close'?`<div style="font-size:11px;color:var(--green-400)">Selesai & terverifikasi${x['Verifikator']?' oleh '+esc(x['Verifikator']):''}.</div>`:''}
     <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="lihatRiwayatStatus('${esc(id)}')">Riwayat Status</button>
   </div>`;
+}
+async function mfVerifyKirim(id,isSafety,fields){
+  const auth=getAuth();
+  try{
+    const body={secret:SYNC_SECRET,type:isSafety?'verifySafetyFinding':'verifyFinding',
+      [isSafety?'safetyId':'findingId']:id,username:auth.username||'',admin:false,fields};
+    const res=await fetch(SYNC_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),redirect:'follow'});
+    const out=await res.json();
+    if(!out.ok){toastError(out.error||'Gagal mengirim keputusan');return;}
+    toast('Tersimpan');
+    loadMyFindings();
+  }catch(e){toastError('Gagal mengirim — periksa sinyal');}
+}
+function mfApprove(id,isSafety){
+  if(!confirm('Setujui perbaikan ini? Temuan akan ditutup (Close).'))return;
+  const auth=getAuth();
+  mfVerifyKirim(id,isSafety,{Status:'Close',Verifikator:auth.name||auth.username||''});
+}
+function mfReject(id,isSafety){
+  const catatan=prompt('Perbaikan belum sesuai — jelaskan alasannya (wajib diisi, akan dibaca tim TL):');
+  if(catatan===null)return;
+  if(!catatan.trim()){toastError('Alasan wajib diisi');return;}
+  mfVerifyKirim(id,isSafety,{Status:'Open','Catatan Verifikasi':catatan.trim()});
 }
 async function viewBeforeAfter(id,isSafety){
   toast('Mengambil foto…');

@@ -840,6 +840,28 @@ function _folderIdFromUrl(url) {
 // Cari semua file di folder Drive sesi yang namanya diawali prefix tertentu
 // (lihat penamaan file di _savePhotos: 'temuan__<ID>__...' / 'safety__<ID>...'),
 // lalu kembalikan sebagai dataURL siap-pakai. Gagal/folder tidak ada -> array kosong (aman).
+// (P-foto-after-drive) Backup foto "sesudah/perbaikan" yang diupload lewat form Tindak
+// Lanjut (oleh TL per-PU maupun asesor sendiri) ke folder Drive sesi yang sama — supaya
+// gak cuma ngandelin 1 sel Sheets yang bisa kepotong (_clampCell) kalau fotonya kegedean.
+// File lama dengan prefix sama ditrash dulu, jadi selalu cuma ada 1 file after per temuan.
+function _saveAfterPhotoToDrive(folderUrl, prefix, dataUrl) {
+  if (!folderUrl || !dataUrl) return false;
+  var fid = _folderIdFromUrl(folderUrl);
+  if (!fid) return false;
+  var m = /^data:(image\/\w+);base64,(.+)$/.exec(dataUrl);
+  if (!m) return false;
+  try {
+    var folder = DriveApp.getFolderById(fid);
+    var old = folder.getFiles();
+    while (old.hasNext()) {
+      var of = old.next();
+      if (of.getName().indexOf(prefix) === 0) { try { of.setTrashed(true); } catch (e3) {} }
+    }
+    var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], prefix + '.' + m[1].split('/')[1]);
+    folder.createFile(blob);
+    return true;
+  } catch (e) { return false; }
+}
 function _driveFotoFallback(folderUrl, prefix) {
   var out = [];
   var fid = _folderIdFromUrl(folderUrl);
@@ -879,6 +901,10 @@ function _getFindingPhotos(findingId) {
       var fotoPerbaikan = iFotoP > -1 ? (sh.getRange(rowNum, iFotoP + 1).getValue() || '') : '';
       var folderUrl = iFolder > -1 ? (sh.getRange(rowNum, iFolder + 1).getValue() || '') : '';
       var fotos = foto ? [foto] : _driveFotoFallback(folderUrl, 'temuan__' + findingId + '__');
+      if (!fotoPerbaikan) {
+        var fpAfter = _driveFotoFallback(folderUrl, 'tlafter_' + findingId);
+        fotoPerbaikan = fpAfter[0] || '';
+      }
       return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikan, fotos: fotos, folderUrl: folderUrl};
     }
   }
@@ -914,7 +940,8 @@ function _updateTemuanFields(findingId, fields, verifikator, callerUsername) {
     if (!sh || sh.getLastRow() < 2) return {ok:false, error:'belum ada temuan'};
     var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
     var iStatus = head.indexOf('Status'), iFotoP = head.indexOf('Foto Perbaikan (DataURL)'),
-        iAreaId = head.indexOf('Area ID'), iArea = head.indexOf('Area'), iKat = head.indexOf('Kategori'), iPU = head.indexOf('PU');
+        iAreaId = head.indexOf('Area ID'), iArea = head.indexOf('Area'), iKat = head.indexOf('Kategori'), iPU = head.indexOf('PU'),
+        iFolder = head.indexOf('Folder Foto');
     var last = sh.getLastRow();
     var vals = sh.getRange(2, 1, last-1, sh.getLastColumn()).getValues();
     for (var r = 0; r < vals.length; r++) {
@@ -923,6 +950,7 @@ function _updateTemuanFields(findingId, fields, verifikator, callerUsername) {
         if (!scopeCheck.ok) return scopeCheck;
         var rowNum = r + 2;
         var statusLama = iStatus > -1 ? vals[r][iStatus] : '';
+        fields = _paksaMenungguJikaTL(fields, callerUsername);
         // jika field Status ikut diubah lewat updateFinding, catat juga ke riwayat
         if (fields && Object.prototype.hasOwnProperty.call(fields, 'Status') && iStatus > -1) {
           var sesiId = vals[r][1];
@@ -930,9 +958,16 @@ function _updateTemuanFields(findingId, fields, verifikator, callerUsername) {
             _catatRiwayatStatus(findingId, sesiId, statusLama, fields['Status'], verifikator || '');
           }
         }
+        if (fields && fields['Foto Perbaikan (DataURL)']) {
+          var folderUrlAfter = iFolder > -1 ? vals[r][iFolder] : '';
+          _saveAfterPhotoToDrive(folderUrlAfter, 'tlafter_' + findingId, fields['Foto Perbaikan (DataURL)']);
+        }
         for (var key in fields) {
           var col = head.indexOf(key);
-          if (col >= 0) sh.getRange(rowNum, col+1).setValue(fields[key]);
+          if (col < 0) continue;
+          var val = fields[key];
+          if (key === 'Foto Perbaikan (DataURL)' || key === 'Foto Temuan (DataURL)') val = _clampCell(val || '');
+          sh.getRange(rowNum, col+1).setValue(val);
         }
         // Catat "Update Terakhir" saat Status berubah — dipakai deteksi temuan mandek
         var iUpd0 = head.indexOf('Update Terakhir');
@@ -983,7 +1018,8 @@ function _updateMyFinding(findingId, username, fields) {
     var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
     var iId = head.indexOf('ID Temuan'), iUser = head.indexOf('Asesor Username'), iStatus = head.indexOf('Status'),
         iFotoP = head.indexOf('Foto Perbaikan (DataURL)'), iAreaId = head.indexOf('Area ID'),
-        iArea = head.indexOf('Area'), iKat = head.indexOf('Kategori'), iPU = head.indexOf('PU');
+        iArea = head.indexOf('Area'), iKat = head.indexOf('Kategori'), iPU = head.indexOf('PU'),
+        iFolder = head.indexOf('Folder Foto');
     var last = sh.getLastRow();
     var vals = sh.getRange(2, 1, last - 1, sh.getLastColumn()).getValues();
     for (var r = 0; r < vals.length; r++) {
@@ -994,6 +1030,10 @@ function _updateMyFinding(findingId, username, fields) {
         }
         var rowNum = r + 2;
         var statusLama = iStatus > -1 ? vals[r][iStatus] : '';
+        if (fields && fields['Foto Perbaikan (DataURL)']) {
+          var folderUrlAfter2 = iFolder > -1 ? vals[r][iFolder] : '';
+          _saveAfterPhotoToDrive(folderUrlAfter2, 'tlafter_' + findingId, fields['Foto Perbaikan (DataURL)']);
+        }
         var safeFields = {};
         for (var key in fields) {
           if (MY_FINDING_ALLOWED_FIELDS.indexOf(key) === -1) continue; // abaikan field di luar whitelist
@@ -1139,6 +1179,10 @@ function _getSafetyPhotos(safetyId) {
       var fotoPerbaikan = iFotoP > -1 ? (sh.getRange(rowNum, iFotoP + 1).getValue() || '') : '';
       var folderUrl = iFolder > -1 ? (sh.getRange(rowNum, iFolder + 1).getValue() || '') : '';
       var fotos = foto ? [foto] : _driveFotoFallback(folderUrl, 'safety__' + safetyId);
+      if (!fotoPerbaikan) {
+        var fpAfterS = _driveFotoFallback(folderUrl, 'tlafter_safety_' + safetyId);
+        fotoPerbaikan = fpAfterS[0] || '';
+      }
       return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikan, fotos: fotos, folderUrl: folderUrl};
     }
   }
@@ -1154,7 +1198,8 @@ function _updateSafetyFields(safetyId, fields, verifikator, callerUsername) {
     var sh = ss.getSheetByName(SHEET_SAFETY);
     if (!sh || sh.getLastRow() < 2) return {ok:false, error:'belum ada temuan safety'};
     var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
-    var iId = head.indexOf('ID Safety'), iSesi = head.indexOf('ID Sesi'), iStatus = head.indexOf('Status'), iPU = head.indexOf('PU');
+    var iId = head.indexOf('ID Safety'), iSesi = head.indexOf('ID Sesi'), iStatus = head.indexOf('Status'), iPU = head.indexOf('PU'),
+        iFolder = head.indexOf('Folder Foto');
     var last = sh.getLastRow();
     var vals = sh.getRange(2, 1, last - 1, sh.getLastColumn()).getValues();
     for (var r = 0; r < vals.length; r++) {
@@ -1163,6 +1208,11 @@ function _updateSafetyFields(safetyId, fields, verifikator, callerUsername) {
         if (!scopeCheck.ok) return scopeCheck;
         var rowNum = r + 2;
         var statusLama = iStatus > -1 ? vals[r][iStatus] : '';
+        fields = _paksaMenungguJikaTL(fields, callerUsername);
+        if (fields && fields['Foto Perbaikan (DataURL)']) {
+          var folderUrlAfterS = iFolder > -1 ? vals[r][iFolder] : '';
+          _saveAfterPhotoToDrive(folderUrlAfterS, 'tlafter_safety_' + safetyId, fields['Foto Perbaikan (DataURL)']);
+        }
         if (fields && Object.prototype.hasOwnProperty.call(fields, 'Status') && iStatus > -1 && fields['Status'] !== statusLama) {
           _catatRiwayatStatus(safetyId, vals[r][iSesi], statusLama, fields['Status'], verifikator || '');
         }
@@ -1285,6 +1335,21 @@ function _cekScopeTL(username, puTarget) {
     }
     return {ok:true};
   } catch (e) { return {ok:true}; } // gagal cek -> jangan blokir permintaan yang sah
+}
+// (P-verif-asesor) Akun berrole 'tindaklanjut' TIDAK BOLEH menutup (Close) temuan
+// sendiri — keputusan Close sekarang di tangan asesor pembuat lewat "Temuan Saya"
+// (lihat _verifyGeneric). Kalau TL coba kirim Status=Close, turunkan paksa jadi
+// "Menunggu Verifikasi" di server (bukan cuma dipercaya dari UI client).
+function _paksaMenungguJikaTL(fields, username) {
+  if (!fields || fields['Status'] !== 'Close' || !username) return fields;
+  try {
+    var sh = _usersSheet();
+    var row = _findUserRow(sh, username);
+    if (row < 0) return fields;
+    var role = sh.getRange(row, 8).getValue() || 'asesor';
+    if (role === 'tindaklanjut') fields['Status'] = 'Menunggu Verifikasi';
+  } catch (e) {}
+  return fields;
 }
 // (P-tl-pu) Filter daftar temuan/safety agar akun berrole 'tindaklanjut' cuma menerima
 // baris milik PU yang ditugaskan ke akunnya — bukan sekadar disembunyikan di tampilan.
