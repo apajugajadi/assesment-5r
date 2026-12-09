@@ -3838,7 +3838,8 @@ function mfRow(x){
         <button class="btn btn-ghost btn-sm" style="flex:1;color:var(--red)" onclick="mfReject('${esc(id)}',${isSafety})">✗ Tolak</button>
       </div>`:''}
     ${st==='Open'?`<div style="font-size:11px;color:var(--muted)">${x['Catatan Verifikasi']?'Dikembalikan — menunggu revisi. Alasan: '+esc(x['Catatan Verifikasi']):'Belum ditindaklanjuti.'}</div>`:''}
-    ${st==='Close'?`<div style="font-size:11px;color:var(--green-400)">Selesai & terverifikasi${x['Verifikator']?' oleh '+esc(x['Verifikator']):''}.</div>`:''}
+    ${st==='Close'?`<div style="font-size:11px;color:var(--green-400);margin-bottom:8px">Selesai & terverifikasi${x['Verifikator']?' oleh '+esc(x['Verifikator']):''}.</div>
+      <button class="btn btn-ghost btn-sm btn-block" onclick="mfReject('${esc(id)}',${isSafety})">↺ Buka Kembali (Reopen)</button>`:''}
     <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="lihatRiwayatStatus('${esc(id)}')">Riwayat Status</button>
   </div>`;
 }
