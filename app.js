@@ -3210,7 +3210,7 @@ function tlFormHTML(x){
     <label class="field"><span class="lbl">Foto Perbaikan (After)</span>
       <div class="photo-row" id="tl-fotop-row">${draftFoto?`<img src="${draftFoto}" class="photo-thumb" onclick="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Foto Perbaikan (DataURL)','');drawTLForm('${esc(id)}')">`:`<label class="photo-add">+<input type="file" accept="image/*" style="display:none" onchange="tlAddFotoP(this,'${esc(id)}','${isSafety?'safety':'temuan'}')"></label>`}</div>
       <p class="hint" style="margin-top:4px">Kosongkan bila tidak mengubah foto.</p>
-      ${x['_adaFotoPerbaikan']?`<button class="btn btn-ghost btn-sm btn-block" style="margin-top:6px;color:var(--red)" onclick="tlHapusFotoPerbaikan('${esc(id)}',${isSafety})">🗑 Hapus Foto Perbaikan yang Sudah Terupload</button>`:''}</label>
+      <div id="tl-hapus-fotop-${cssid(id)}"></div></label>
     <label class="field"><span class="lbl">Status</span><select class="input" onchange="tlDraftSet('${esc(id)}','${tipe}','Status',this.value)">${statusOpts}</select>
       <p class="hint" style="margin-top:4px">Set <b>Menunggu Verifikasi</b> setelah perbaikan selesai — otomatis masuk ke inbox "Temuan Saya" milik asesor pembuat, untuk disetujui (jadi <b>Close</b>) atau ditolak (balik ke <b>Open</b>) langsung lewat app.</p></label>
     <label class="field"><span class="lbl">Catatan Verifikasi / Alasan Dikembalikan</span><textarea class="input" style="min-height:50px" oninput="tlDraftSet('${esc(id)}','${tipe}','Catatan Verifikasi',this.value)" placeholder="Opsional — isi bila dikembalikan ke Open">${esc(catV)}</textarea></label>
@@ -3246,6 +3246,13 @@ async function _tlAutoLoadFotoInline(x){
     if(!out.ok){el.innerHTML='<p class="hint">Gagal memuat foto.</p>';return;}
     el.innerHTML=_sebelumFotoHTML(out)
       +(out.fotoPerbaikan?`<div style="font-size:11px;font-weight:800;color:var(--muted);margin:8px 0 4px">SESUDAH / PERBAIKAN</div><img src="${out.fotoPerbaikan}" style="width:100%;border-radius:9px">`:'');
+    // (P-hapus-foto) Tombol hapus nempel ke hasil fetch SEBENARNYA (cek sel Sheets DAN
+    // fallback Drive), bukan ke flag _adaFotoPerbaikan dari listing yang cuma ngecek sel
+    // Sheets — supaya tetap muncul walau fotonya kebetulan cuma kesimpen di Drive.
+    const elBtn=document.getElementById('tl-hapus-fotop-'+cssid(id));
+    if(elBtn)elBtn.innerHTML=out.fotoPerbaikan
+      ?`<button class="btn btn-ghost btn-sm btn-block" style="margin-top:6px;color:var(--red)" onclick="tlHapusFotoPerbaikan('${esc(id)}',${isSafety})">🗑 Hapus Foto Perbaikan yang Sudah Terupload</button>`
+      :'';
   }catch(e){
     const el=document.getElementById(elId);if(el)el.innerHTML='<p class="hint">Gagal memuat foto.</p>';
   }
