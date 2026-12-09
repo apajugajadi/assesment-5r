@@ -3209,7 +3209,8 @@ function tlFormHTML(x){
     <label class="field"><span class="lbl">Tanggal Penyelesaian</span><input class="input" type="date" value="${esc((tlV(x,'Tgl Perbaikan')||'').slice(0,10))}" onchange="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Tgl Perbaikan',this.value)"></label>
     <label class="field"><span class="lbl">Foto Perbaikan (After)</span>
       <div class="photo-row" id="tl-fotop-row">${draftFoto?`<img src="${draftFoto}" class="photo-thumb" onclick="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Foto Perbaikan (DataURL)','');drawTLForm('${esc(id)}')">`:`<label class="photo-add">+<input type="file" accept="image/*" style="display:none" onchange="tlAddFotoP(this,'${esc(id)}','${isSafety?'safety':'temuan'}')"></label>`}</div>
-      <p class="hint" style="margin-top:4px">Kosongkan bila tidak mengubah foto.</p></label>
+      <p class="hint" style="margin-top:4px">Kosongkan bila tidak mengubah foto.</p>
+      ${x['_adaFotoPerbaikan']?`<button class="btn btn-ghost btn-sm btn-block" style="margin-top:6px;color:var(--red)" onclick="tlHapusFotoPerbaikan('${esc(id)}',${isSafety})">🗑 Hapus Foto Perbaikan yang Sudah Terupload</button>`:''}</label>
     <label class="field"><span class="lbl">Status</span><select class="input" onchange="tlDraftSet('${esc(id)}','${tipe}','Status',this.value)">${statusOpts}</select>
       <p class="hint" style="margin-top:4px">Set <b>Menunggu Verifikasi</b> setelah perbaikan selesai — otomatis masuk ke inbox "Temuan Saya" milik asesor pembuat, untuk disetujui (jadi <b>Close</b>) atau ditolak (balik ke <b>Open</b>) langsung lewat app.</p></label>
     <label class="field"><span class="lbl">Catatan Verifikasi / Alasan Dikembalikan</span><textarea class="input" style="min-height:50px" oninput="tlDraftSet('${esc(id)}','${tipe}','Catatan Verifikasi',this.value)" placeholder="Opsional — isi bila dikembalikan ke Open">${esc(catV)}</textarea></label>
@@ -3252,6 +3253,22 @@ async function _tlAutoLoadFotoInline(x){
 function tlAddFotoP(inp,id,type){
   const f=inp.files[0];if(!f)return;inp.value='';
   openCropper(f,cropped=>{handlePhoto(cropped,url=>{tlDraftSet(id,type,'Foto Perbaikan (DataURL)',url);drawTLForm(id);});});
+}
+// (P-hapus-foto) Hapus foto perbaikan (after) yang SUDAH terupload ke server (salah
+// upload, dsb) — langsung ke server (bukan draf), dicatat ke Riwayat Status, bisa dipakai
+// akun tindaklanjut (dibatasi scope PU-nya di server) maupun admin (tanpa batas PU).
+async function tlHapusFotoPerbaikan(id,isSafety){
+  if(!confirm('Hapus foto perbaikan (after) yang sudah terupload untuk temuan ini?\n\nIni langsung menghapus ke server (bukan draf) dan tetap tercatat di Riwayat Status.'))return;
+  const auth=getAuth();
+  try{
+    const body={secret:SYNC_SECRET,type:isSafety?'deleteFotoPerbaikanSafety':'deleteFotoPerbaikan',
+      [isSafety?'safetyId':'findingId']:id,username:auth.username||'',admin:auth.role==='admin'};
+    const res=await fetch(SYNC_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),redirect:'follow'});
+    const out=await res.json();
+    if(!out.ok){toastError(out.error||'Gagal menghapus foto');return;}
+    toast('Foto perbaikan dihapus');
+    loadTL();
+  }catch(e){toastError('Gagal menghapus — periksa sinyal');}
 }
 async function tlKirim(){
   const ids=Object.keys(TL_DRAFT);

@@ -131,6 +131,14 @@ function doPost(e) {
       return _json(_verifySafetyFinding(body.safetyId, body.username, !!body.admin, body.fields || {}));
     }
 
+    // ---- (P-hapus-foto) TL/admin menghapus foto perbaikan (after) yang salah upload ----
+    if (body.type === 'deleteFotoPerbaikan') {
+      return _json(_hapusFotoPerbaikanTemuan(body.findingId, body.username, !!body.admin));
+    }
+    if (body.type === 'deleteFotoPerbaikanSafety') {
+      return _json(_hapusFotoPerbaikanSafety(body.safetyId, body.username, !!body.admin));
+    }
+
     // ---- (P-closing) mode: ASESOR menutup temuan miliknya sendiri (upload foto after,
     //      deskripsi tindak lanjut, tanggal, dan set status Close). Kepemilikan divalidasi
     //      DI SERVER (bukan cuma dipercaya dari client) — hanya boleh update temuan yang
@@ -880,6 +888,63 @@ function _driveFotoFallback(folderUrl, prefix) {
     }
   } catch (e) {}
   return out;
+}
+// (P-hapus-foto) Buang semua file di folder Drive sesi yang namanya diawali prefix
+// tertentu — dipakai saat TL/admin menghapus foto perbaikan (after) yang salah upload.
+function _deleteDriveFotoPrefix(folderUrl, prefix) {
+  var fid = _folderIdFromUrl(folderUrl);
+  if (!fid) return false;
+  try {
+    var folder = DriveApp.getFolderById(fid);
+    var files = folder.getFiles();
+    var any = false;
+    while (files.hasNext()) {
+      var f = files.next();
+      if (f.getName().indexOf(prefix) === 0) { try { f.setTrashed(true); any = true; } catch (e2) {} }
+    }
+    return any;
+  } catch (e) { return false; }
+}
+// (P-hapus-foto) TL (dibatasi scope PU-nya) atau admin menghapus foto perbaikan (after)
+// yang sudah terupload (salah upload, dsb) — baik di sel Sheets maupun cadangan Drive-nya.
+// Status TIDAK ikut berubah; aksi ini dicatat ke RiwayatStatus (kolom Status Lama/Baru sama
+// persis, supaya tetap ketraced di "Riwayat Status" tanpa perlu tabel/kolom baru).
+function _hapusFotoPerbaikanGeneric(sheetName, idHeader, itemId, username, isAdmin) {
+  try {
+    if (!itemId) return {ok:false, error:'id kosong'};
+    var ss = _getSheet();
+    var sh = ss.getSheetByName(sheetName);
+    if (!sh || sh.getLastRow() < 2) return {ok:false, error:'data tidak ditemukan'};
+    var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+    var iId = head.indexOf(idHeader), iPU = head.indexOf('PU'), iFotoP = head.indexOf('Foto Perbaikan (DataURL)'),
+        iFolder = head.indexOf('Folder Foto'), iStatus = head.indexOf('Status'), iSesi = head.indexOf('ID Sesi');
+    var last = sh.getLastRow();
+    var vals = sh.getRange(2, 1, last - 1, sh.getLastColumn()).getValues();
+    for (var r = 0; r < vals.length; r++) {
+      if (vals[r][iId] === itemId) {
+        if (!isAdmin) {
+          var scopeCheck = _cekScopeTL(username, iPU > -1 ? vals[r][iPU] : '');
+          if (!scopeCheck.ok) return scopeCheck;
+        }
+        var rowNum = r + 2;
+        if (iFotoP > -1) sh.getRange(rowNum, iFotoP + 1).setValue('');
+        var folderUrl = iFolder > -1 ? vals[r][iFolder] : '';
+        var prefix = (sheetName === SHEET_SAFETY) ? ('tlafter_safety_' + itemId) : ('tlafter_' + itemId);
+        _deleteDriveFotoPrefix(folderUrl, prefix);
+        var statusNow = iStatus > -1 ? vals[r][iStatus] : '';
+        _catatRiwayatStatus(itemId, iSesi > -1 ? vals[r][iSesi] : '', statusNow, statusNow,
+          (username || 'Admin') + ' (hapus foto perbaikan)');
+        return {ok:true, id: itemId};
+      }
+    }
+    return {ok:false, error:'data tidak ditemukan'};
+  } catch (e) { return {ok:false, error:String(e)}; }
+}
+function _hapusFotoPerbaikanTemuan(findingId, username, isAdmin) {
+  return _hapusFotoPerbaikanGeneric(SHEET_TEMUAN, 'ID Temuan', findingId, username, isAdmin);
+}
+function _hapusFotoPerbaikanSafety(safetyId, username, isAdmin) {
+  return _hapusFotoPerbaikanGeneric(SHEET_SAFETY, 'ID Safety', safetyId, username, isAdmin);
 }
 // (P-perf) Ambil dataURL foto (before/after) untuk SATU temuan saja — dipanggil
 // on-demand saat admin membuka modal rincian temuan, bukan saat listing.
