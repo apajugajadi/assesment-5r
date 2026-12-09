@@ -622,6 +622,13 @@ function doGet(e) {
       var muUsername = (e.parameter.username || '').toLowerCase();
       return _json({ok:true, findings:_listTemuan().filter(function(f){ return String(f['Asesor Username']||'').toLowerCase() === muUsername; })});
     }
+    // (P-closing-safety) Temuan Safety milik SATU asesor (menu "Temuan Saya") — difilter
+    // di server, sama seperti myFindings, supaya tidak ikut mengirim temuan safety asesor lain.
+    if (action === 'mySafetyFindings') {
+      if (secret !== SHARED_SECRET) return _json({ok:false, error:'unauthorized'});
+      var msUsername = (e.parameter.username || '').toLowerCase();
+      return _json({ok:true, safety:_listSafety().filter(function(f){ return String(f['Asesor Username']||'').toLowerCase() === msUsername; })});
+    }
     // (P-perf) Foto before/after untuk SATU temuan, diambil terpisah dari listing utama
     if (action === 'findingPhotos') {
       if (secret !== SHARED_SECRET) return _json({ok:false, error:'unauthorized'});

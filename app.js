@@ -3796,10 +3796,10 @@ async function loadMyFindings(){
   try{
     const [rf,rs]=await Promise.all([
       fetch(SYNC_URL+'?action=myFindings&username='+encodeURIComponent(auth.username)+'&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json()),
-      fetch(SYNC_URL+'?action=safetyFindings&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json())
+      fetch(SYNC_URL+'?action=mySafetyFindings&username='+encodeURIComponent(auth.username)+'&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json())
     ]);
     _mfFindings=(rf&&rf.ok&&rf.findings)||[];
-    _mfSafety=((rs&&rs.ok&&rs.safety)||[]).filter(x=>x['Asesor Username']===auth.username);
+    _mfSafety=(rs&&rs.ok&&rs.safety)||[];
     _asrPending=[..._mfFindings,..._mfSafety].filter(x=>(x['Status']||'')==='Menunggu Verifikasi').length;
     renderMyFindingsList();
   }catch(e){b.innerHTML=`<div class="empty"><div class="ic">⚠️</div>Gagal mengambil data. Periksa sinyal.<br><button class="btn btn-ghost btn-sm" style="margin-top:10px" onclick="loadMyFindings()">Coba Lagi</button></div>`;}
@@ -3871,7 +3871,7 @@ function mfReject(id,isSafety){
   const catatan=prompt('Perbaikan belum sesuai — jelaskan alasannya (wajib diisi, akan dibaca tim TL):');
   if(catatan===null)return;
   if(!catatan.trim()){toastError('Alasan wajib diisi');return;}
-  mfVerifyKirim(id,isSafety,{Status:'Open','Catatan Verifikasi':catatan.trim()});
+  mfVerifyKirim(id,isSafety,{Status:'Open','Catatan Verifikasi':catatan.trim(),Verifikator:''});
 }
 async function viewBeforeAfter(id,isSafety){
   toast('Mengambil foto…');
@@ -3895,10 +3895,10 @@ async function refreshAsrPending(){
   try{
     const [rf,rs]=await Promise.all([
       fetch(SYNC_URL+'?action=myFindings&username='+encodeURIComponent(auth.username)+'&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json()),
-      fetch(SYNC_URL+'?action=safetyFindings&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json())
+      fetch(SYNC_URL+'?action=mySafetyFindings&username='+encodeURIComponent(auth.username)+'&secret='+encodeURIComponent(SYNC_SECRET)).then(r=>r.json())
     ]);
     const f=(rf&&rf.ok&&rf.findings)||[];
-    const s=((rs&&rs.ok&&rs.safety)||[]).filter(x=>x['Asesor Username']===auth.username);
+    const s=(rs&&rs.ok&&rs.safety)||[];
     _asrPending=[...f,...s].filter(x=>(x['Status']||'')==='Menunggu Verifikasi').length;
     if(VIEW==='home')renderHome();
   }catch(e){}
