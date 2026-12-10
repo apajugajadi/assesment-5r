@@ -2995,6 +2995,13 @@ function _sebelumFotoHTML(out){
   return `<div style="font-size:11px;font-weight:800;color:var(--muted);margin-bottom:4px">${label}</div>`
     +list.map(p=>`<img src="${p}" style="width:100%;border-radius:9px;margin-bottom:8px">`).join('');
 }
+function _sesudahFotoHTML(out){
+  const list=(out.fotoPerbaikanList&&out.fotoPerbaikanList.length)?out.fotoPerbaikanList:(out.fotoPerbaikan?[out.fotoPerbaikan]:[]);
+  if(!list.length)return'';
+  const label=list.length>1?`SESUDAH / PERBAIKAN (${list.length} foto)`:'SESUDAH / PERBAIKAN';
+  return `<div style="font-size:11px;font-weight:800;color:var(--muted);margin:8px 0 4px">${label}</div>`
+    +list.map(p=>`<img src="${p}" style="width:100%;border-radius:9px;margin-bottom:8px">`).join('');
+}
 async function viewFindingPhoto(id){
   toast('Mengambil foto…');
   try{
@@ -3173,7 +3180,8 @@ function tlFormHTML(x){
   const id=tlId(x), st=tlV(x,'Status')||'Open', isSafety=TL.tab==='safety';
   const catV=tlV(x,'Catatan Verifikasi');
   const tipe=isSafety?'safety':'temuan';
-  const draftFoto=(TL_DRAFT[id]||{})['Foto Perbaikan (DataURL)'];
+  const draftFotoRaw=(TL_DRAFT[id]||{})['Foto Perbaikan (DataURL)'];
+  const draftFotoArr=Array.isArray(draftFotoRaw)?draftFotoRaw:(draftFotoRaw?[draftFotoRaw]:[]);
   // (P-foto-inline) Foto tampil langsung di form (ukuran proporsional, bukan ikon kecil),
   // di-fetch otomatis on-demand ke #tl-foto-inline-<id> begitu form ini dirender — lihat
   // _tlAutoLoadFotoInline(). Tetap cuma 1 fetch per finding yang dipilih (bukan semua baris),
@@ -3207,9 +3215,9 @@ function tlFormHTML(x){
     <label class="field"><span class="lbl">Target Penyelesaian</span><input class="input" value="${esc(tlV(x,'Target'))}" oninput="tlDraftSet('${esc(id)}','temuan','Target',this.value)" placeholder="contoh: 2026"></label>`:''}
     <label class="field"><span class="lbl">Deskripsi Tindak Lanjut / Perbaikan</span><textarea class="input" style="min-height:60px" oninput="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Deskripsi Perbaikan',this.value)">${esc(tlV(x,'Deskripsi Perbaikan'))}</textarea></label>
     <label class="field"><span class="lbl">Tanggal Penyelesaian</span><input class="input" type="date" value="${esc((tlV(x,'Tgl Perbaikan')||'').slice(0,10))}" onchange="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Tgl Perbaikan',this.value)"></label>
-    <label class="field"><span class="lbl">Foto Perbaikan (After)</span>
-      <div class="photo-row" id="tl-fotop-row">${draftFoto?`<img src="${draftFoto}" class="photo-thumb" onclick="tlDraftSet('${esc(id)}','${isSafety?'safety':'temuan'}','Foto Perbaikan (DataURL)','');drawTLForm('${esc(id)}')">`:`<label class="photo-add">+<input type="file" accept="image/*" style="display:none" onchange="tlAddFotoP(this,'${esc(id)}','${isSafety?'safety':'temuan'}')"></label>`}</div>
-      <p class="hint" style="margin-top:4px">Kosongkan bila tidak mengubah foto.</p>
+    <label class="field"><span class="lbl">Foto Perbaikan (After) <span style="color:var(--muted);font-weight:400">(maks 5)</span></span>
+      <div class="photo-row" id="tl-fotop-row">${draftFotoArr.map((p,i)=>`<img src="${p}" class="photo-thumb" onclick="tlRmFotoP('${esc(id)}','${isSafety?'safety':'temuan'}',${i})">`).join('')}${draftFotoArr.length<5?`<label class="photo-add">+<input type="file" accept="image/*" style="display:none" onchange="tlAddFotoP(this,'${esc(id)}','${isSafety?'safety':'temuan'}')"></label>`:''}</div>
+      <p class="hint" style="margin-top:4px">Ketuk foto draf untuk menghapusnya. Kosongkan semua bila tidak mengubah foto.</p>
       <div id="tl-hapus-fotop-${cssid(id)}"></div></label>
     <label class="field"><span class="lbl">Status</span><select class="input" onchange="tlDraftSet('${esc(id)}','${tipe}','Status',this.value)">${statusOpts}</select>
       <p class="hint" style="margin-top:4px">Set <b>Menunggu Verifikasi</b> setelah perbaikan selesai — otomatis masuk ke inbox "Temuan Saya" milik asesor pembuat, untuk disetujui (jadi <b>Close</b>) atau ditolak (balik ke <b>Open</b>) langsung lewat app.</p></label>
@@ -3244,8 +3252,7 @@ async function _tlAutoLoadFotoInline(x){
     const out=await(await fetch(url)).json();
     const el=document.getElementById(elId);if(!el)return; // sudah pindah/tutup sebelum selesai
     if(!out.ok){el.innerHTML='<p class="hint">Gagal memuat foto.</p>';return;}
-    el.innerHTML=_sebelumFotoHTML(out)
-      +(out.fotoPerbaikan?`<div style="font-size:11px;font-weight:800;color:var(--muted);margin:8px 0 4px">SESUDAH / PERBAIKAN</div><img src="${out.fotoPerbaikan}" style="width:100%;border-radius:9px">`:'');
+    el.innerHTML=_sebelumFotoHTML(out)+_sesudahFotoHTML(out);
     // (P-hapus-foto) Tombol hapus nempel ke hasil fetch SEBENARNYA (cek sel Sheets DAN
     // fallback Drive), bukan ke flag _adaFotoPerbaikan dari listing yang cuma ngecek sel
     // Sheets — supaya tetap muncul walau fotonya kebetulan cuma kesimpen di Drive.
@@ -3259,7 +3266,21 @@ async function _tlAutoLoadFotoInline(x){
 }
 function tlAddFotoP(inp,id,type){
   const f=inp.files[0];if(!f)return;inp.value='';
-  openCropper(f,cropped=>{handlePhoto(cropped,url=>{tlDraftSet(id,type,'Foto Perbaikan (DataURL)',url);drawTLForm(id);});});
+  const cur=(TL_DRAFT[id]||{})['Foto Perbaikan (DataURL)'];
+  const arr=Array.isArray(cur)?cur:(cur?[cur]:[]);
+  if(arr.length>=5){toastError('Maksimal 5 foto perbaikan');return;}
+  openCropper(f,cropped=>{handlePhoto(cropped,url=>{
+    arr.push(url);
+    tlDraftSet(id,type,'Foto Perbaikan (DataURL)',arr);
+    drawTLForm(id);
+  });});
+}
+function tlRmFotoP(id,type,idx){
+  const cur=(TL_DRAFT[id]||{})['Foto Perbaikan (DataURL)'];
+  const arr=Array.isArray(cur)?cur:(cur?[cur]:[]);
+  arr.splice(idx,1);
+  tlDraftSet(id,type,'Foto Perbaikan (DataURL)',arr);
+  drawTLForm(id);
 }
 // (P-hapus-foto) Hapus foto perbaikan (after) yang SUDAH terupload ke server (salah
 // upload, dsb) — langsung ke server (bukan draf), dicatat ke Riwayat Status, bisa dipakai
@@ -3884,7 +3905,7 @@ async function viewBeforeAfter(id,isSafety){
     $('#modal-root').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">
       <h3>Foto Before / After</h3>
       ${_sebelumFotoHTML(out)}
-      ${out.fotoPerbaikan?`<div style="font-size:11px;font-weight:800;color:var(--muted);margin-bottom:4px">AFTER (PERBAIKAN)</div><img src="${out.fotoPerbaikan}" style="width:100%;border-radius:9px">`:'<p class="hint">Tim TL belum mengunggah foto perbaikan.</p>'}
+      ${(out.fotoPerbaikanList&&out.fotoPerbaikanList.length)||out.fotoPerbaikan?_sesudahFotoHTML(out):'<p class="hint">Tim TL belum mengunggah foto perbaikan.</p>'}
       <button class="btn btn-ghost btn-block" style="margin-top:12px" onclick="closeModal()">Tutup</button>
     </div></div>`;
   }catch(e){toastError('Gagal mengambil foto');}

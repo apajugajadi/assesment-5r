@@ -862,12 +862,16 @@ function _folderIdFromUrl(url) {
 // Lanjut (oleh TL per-PU maupun asesor sendiri) ke folder Drive sesi yang sama — supaya
 // gak cuma ngandelin 1 sel Sheets yang bisa kepotong (_clampCell) kalau fotonya kegedean.
 // File lama dengan prefix sama ditrash dulu, jadi selalu cuma ada 1 file after per temuan.
-function _saveAfterPhotoToDrive(folderUrl, prefix, dataUrl) {
-  if (!folderUrl || !dataUrl) return false;
+// (P-foto-multi) dataUrls boleh berupa satu string (lama) atau array (BARU, maks 5
+// foto perbaikan) — SEMUA file lama berprefix sama ditrash dulu, lalu ditulis ulang
+// dengan suhffix _1, _2, dst sesuai urutan array, supaya replace penuh (bukan nambah).
+function _saveAfterPhotoToDrive(folderUrl, prefix, dataUrls) {
+  if (!folderUrl || !dataUrls) return false;
+  var arr = Array.isArray(dataUrls) ? dataUrls : [dataUrls];
+  arr = arr.filter(function (u) { return !!u; });
+  if (!arr.length) return false;
   var fid = _folderIdFromUrl(folderUrl);
   if (!fid) return false;
-  var m = /^data:(image\/\w+);base64,(.+)$/.exec(dataUrl);
-  if (!m) return false;
   try {
     var folder = DriveApp.getFolderById(fid);
     var old = folder.getFiles();
@@ -875,15 +879,21 @@ function _saveAfterPhotoToDrive(folderUrl, prefix, dataUrl) {
       var of = old.next();
       if (of.getName().indexOf(prefix) === 0) { try { of.setTrashed(true); } catch (e3) {} }
     }
-    var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], prefix + '.' + m[1].split('/')[1]);
-    folder.createFile(blob);
-    return true;
+    var any = false;
+    for (var i = 0; i < arr.length && i < 5; i++) {
+      var m = /^data:(image\/\w+);base64,(.+)$/.exec(arr[i]);
+      if (!m) continue;
+      var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], prefix + '_' + (i + 1) + '.' + m[1].split('/')[1]);
+      folder.createFile(blob);
+      any = true;
+    }
+    return any;
   } catch (e) { return false; }
 }
 function _driveFotoFallback(folderUrl, prefix) {
-  var out = [];
   var fid = _folderIdFromUrl(folderUrl);
-  if (!fid) return out;
+  if (!fid) return [];
+  var matches = []; // {name, dataUrl} -- diurutkan by nama supaya _1,_2,_3 tampil berurutan
   try {
     var folder = DriveApp.getFolderById(fid);
     var files = folder.getFiles();
@@ -892,12 +902,13 @@ function _driveFotoFallback(folderUrl, prefix) {
       if (f.getName().indexOf(prefix) === 0) {
         try {
           var blob = f.getBlob();
-          out.push('data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()));
+          matches.push({ name: f.getName(), dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) });
         } catch (e2) {}
       }
     }
   } catch (e) {}
-  return out;
+  matches.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+  return matches.map(function (m) { return m.dataUrl; });
 }
 // (P-hapus-foto) Buang semua file di folder Drive sesi yang namanya diawali prefix
 // tertentu — dipakai saat TL/admin menghapus foto perbaikan (after) yang salah upload.
@@ -963,7 +974,7 @@ function _hapusFotoPerbaikanSafety(safetyId, username, isAdmin) {
 function _getFindingPhotos(findingId) {
   var ss = _getSheet();
   var sh = ss.getSheetByName(SHEET_TEMUAN);
-  if (!sh || sh.getLastRow() < 2) return {foto:'', fotoPerbaikan:'', fotos:[], folderUrl:''};
+  if (!sh || sh.getLastRow() < 2) return {foto:'', fotoPerbaikan:'', fotoPerbaikanList:[], fotos:[], folderUrl:''};
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   var iId = head.indexOf('ID Temuan'), iFotoT = head.indexOf('Foto Temuan (DataURL)'), iFotoP = head.indexOf('Foto Perbaikan (DataURL)'),
       iFolder = head.indexOf('Folder Foto');
@@ -976,14 +987,12 @@ function _getFindingPhotos(findingId) {
       var fotoPerbaikan = iFotoP > -1 ? (sh.getRange(rowNum, iFotoP + 1).getValue() || '') : '';
       var folderUrl = iFolder > -1 ? (sh.getRange(rowNum, iFolder + 1).getValue() || '') : '';
       var fotos = foto ? [foto] : _driveFotoFallback(folderUrl, 'temuan__' + findingId + '__');
-      if (!fotoPerbaikan) {
-        var fpAfter = _driveFotoFallback(folderUrl, 'tlafter_' + findingId);
-        fotoPerbaikan = fpAfter[0] || '';
-      }
-      return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikan, fotos: fotos, folderUrl: folderUrl};
+      var fotoPerbaikanList = _driveFotoFallback(folderUrl, 'tlafter_' + findingId);
+      if (!fotoPerbaikanList.length && fotoPerbaikan) fotoPerbaikanList = [fotoPerbaikan];
+      return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikanList[0] || '', fotoPerbaikanList: fotoPerbaikanList, fotos: fotos, folderUrl: folderUrl};
     }
   }
-  return {foto:'', fotoPerbaikan:'', fotos:[], folderUrl:''};
+  return {foto:'', fotoPerbaikan:'', fotoPerbaikanList:[], fotos:[], folderUrl:''};
 }
 
 // Memperbarui status temuan DAN mencatat perubahan ke tab RiwayatStatus (jejak audit — BARU)
@@ -1033,9 +1042,12 @@ function _updateTemuanFields(findingId, fields, verifikator, callerUsername) {
             _catatRiwayatStatus(findingId, sesiId, statusLama, fields['Status'], verifikator || '');
           }
         }
+        // (P-foto-multi) 'Foto Perbaikan (DataURL)' boleh array (maks 5) — semuanya
+        // disimpan ke Drive; sel Sheets cuma menyimpan foto PERTAMA (back-compat).
         if (fields && fields['Foto Perbaikan (DataURL)']) {
           var folderUrlAfter = iFolder > -1 ? vals[r][iFolder] : '';
           _saveAfterPhotoToDrive(folderUrlAfter, 'tlafter_' + findingId, fields['Foto Perbaikan (DataURL)']);
+          if (Array.isArray(fields['Foto Perbaikan (DataURL)'])) fields['Foto Perbaikan (DataURL)'] = fields['Foto Perbaikan (DataURL)'][0] || '';
         }
         for (var key in fields) {
           var col = head.indexOf(key);
@@ -1113,9 +1125,12 @@ function _updateMyFinding(findingId, username, fields) {
         }
         var rowNum = r + 2;
         var statusLama = iStatus > -1 ? vals[r][iStatus] : '';
+        // (P-foto-multi) 'Foto Perbaikan (DataURL)' boleh array (maks 5) — semuanya
+        // disimpan ke Drive; sel Sheets cuma menyimpan foto PERTAMA (back-compat).
         if (fields && fields['Foto Perbaikan (DataURL)']) {
           var folderUrlAfter2 = iFolder > -1 ? vals[r][iFolder] : '';
           _saveAfterPhotoToDrive(folderUrlAfter2, 'tlafter_' + findingId, fields['Foto Perbaikan (DataURL)']);
+          if (Array.isArray(fields['Foto Perbaikan (DataURL)'])) fields['Foto Perbaikan (DataURL)'] = fields['Foto Perbaikan (DataURL)'][0] || '';
         }
         var safeFields = {};
         for (var key in fields) {
@@ -1249,7 +1264,7 @@ function _listSafety() {
 function _getSafetyPhotos(safetyId) {
   var ss = _getSheet();
   var sh = ss.getSheetByName(SHEET_SAFETY);
-  if (!sh || sh.getLastRow() < 2) return {foto:'', fotoPerbaikan:'', fotos:[], folderUrl:''};
+  if (!sh || sh.getLastRow() < 2) return {foto:'', fotoPerbaikan:'', fotoPerbaikanList:[], fotos:[], folderUrl:''};
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   var iId = head.indexOf('ID Safety'), iFotoT = head.indexOf('Foto Temuan (DataURL)'), iFotoP = head.indexOf('Foto Perbaikan (DataURL)'),
       iFolder = head.indexOf('Folder Foto');
@@ -1262,14 +1277,12 @@ function _getSafetyPhotos(safetyId) {
       var fotoPerbaikan = iFotoP > -1 ? (sh.getRange(rowNum, iFotoP + 1).getValue() || '') : '';
       var folderUrl = iFolder > -1 ? (sh.getRange(rowNum, iFolder + 1).getValue() || '') : '';
       var fotos = foto ? [foto] : _driveFotoFallback(folderUrl, 'safety__' + safetyId);
-      if (!fotoPerbaikan) {
-        var fpAfterS = _driveFotoFallback(folderUrl, 'tlafter_safety_' + safetyId);
-        fotoPerbaikan = fpAfterS[0] || '';
-      }
-      return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikan, fotos: fotos, folderUrl: folderUrl};
+      var fotoPerbaikanListS = _driveFotoFallback(folderUrl, 'tlafter_safety_' + safetyId);
+      if (!fotoPerbaikanListS.length && fotoPerbaikan) fotoPerbaikanListS = [fotoPerbaikan];
+      return {foto: fotos[0] || '', fotoPerbaikan: fotoPerbaikanListS[0] || '', fotoPerbaikanList: fotoPerbaikanListS, fotos: fotos, folderUrl: folderUrl};
     }
   }
-  return {foto:'', fotoPerbaikan:'', fotos:[], folderUrl:''};
+  return {foto:'', fotoPerbaikan:'', fotoPerbaikanList:[], fotos:[], folderUrl:''};
 }
 // Admin memperbarui tindak lanjut satu temuan safety. Perubahan Status dicatat ke
 // tab RiwayatStatus (jejak audit) sama seperti Temuan 5R.
@@ -1292,9 +1305,12 @@ function _updateSafetyFields(safetyId, fields, verifikator, callerUsername) {
         var rowNum = r + 2;
         var statusLama = iStatus > -1 ? vals[r][iStatus] : '';
         fields = _paksaMenungguJikaTL(fields, callerUsername);
+        // (P-foto-multi) 'Foto Perbaikan (DataURL)' boleh array (maks 5) — semuanya
+        // disimpan ke Drive; sel Sheets cuma menyimpan foto PERTAMA (back-compat).
         if (fields && fields['Foto Perbaikan (DataURL)']) {
           var folderUrlAfterS = iFolder > -1 ? vals[r][iFolder] : '';
           _saveAfterPhotoToDrive(folderUrlAfterS, 'tlafter_safety_' + safetyId, fields['Foto Perbaikan (DataURL)']);
+          if (Array.isArray(fields['Foto Perbaikan (DataURL)'])) fields['Foto Perbaikan (DataURL)'] = fields['Foto Perbaikan (DataURL)'][0] || '';
         }
         if (fields && Object.prototype.hasOwnProperty.call(fields, 'Status') && iStatus > -1 && fields['Status'] !== statusLama) {
           _catatRiwayatStatus(safetyId, vals[r][iSesi], statusLama, fields['Status'], verifikator || '');
