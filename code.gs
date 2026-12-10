@@ -1494,6 +1494,31 @@ function _getUserEmail(username) {
 // itu sendiri, cuma tercatat di log Apps Script.
 // Pengirim: akun Google pemilik project Apps Script ini (processengineeringptpl@gmail.com),
 // otomatis lewat MailApp — tidak perlu konfigurasi tambahan.
+// (P-email-notif) Fungsi TES MANUAL — jalankan langsung dari editor Apps Script
+// (pilih "testKirimEmail" di dropdown sebelah tombol Run, lalu klik Run) untuk
+// mengecek apakah MailApp bisa benar-benar mengirim email ke alamat di tab Users,
+// TANPA perlu lewat alur update status TL. Ganti username di bawah sesuai akun
+// yang mau dites (harus sudah ada isian kolom Email di tab Users).
+function testKirimEmail() {
+  var username = 'salsa'; // <- ganti sesuai username yang mau dites
+  var email = _getUserEmail(username);
+  if (!email) {
+    Logger.log('Username "' + username + '" tidak ditemukan atau kolom Email-nya kosong di tab Users.');
+    return 'GAGAL: username tidak ditemukan / email kosong';
+  }
+  try {
+    MailApp.sendEmail({
+      to: email,
+      subject: 'Test Email — Assessment 5R',
+      body: 'Ini email percobaan dari Apps Script Assessment 5R.\n\nKalau email ini sampai, berarti pengiriman email (MailApp) berfungsi normal dan tinggal pastikan alur update status TL sudah pakai versi deploy terbaru.'
+    });
+    Logger.log('Email test berhasil dikirim ke ' + email);
+    return 'OK — email test dikirim ke ' + email;
+  } catch (e) {
+    Logger.log('Gagal kirim email test: ' + e);
+    return 'GAGAL: ' + e;
+  }
+}
 function _kirimEmailMenungguVerifikasi(jenis, itemId, pu, lokasi, areaOrLokasiTitik, kategori, deskripsi, asesorUsername) {
   try {
     var email = _getUserEmail(asesorUsername);
