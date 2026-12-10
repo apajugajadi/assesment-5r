@@ -32,9 +32,12 @@ var SHEET_USERS   = 'Users';           // (P-uid) akun asesor: username + passwo
 // menonaktifkan akun tanpa harus menghapus barisnya (jejak tetap ada).
 // 'Role' (BARU) — 'asesor' (default, baris lama kosong dianggap asesor) atau
 // 'tindaklanjut' (PIC Tindak Lanjut, dikunci ke 1 PU lewat kolom 'PU Ditugaskan').
+// 'Email' (BARU) — email domain kantor asesor, diisi manual oleh admin langsung di
+// tab Users. Dipakai SATU-SATUNYA untuk notifikasi "Menunggu Verifikasi" (lihat
+// _kirimEmailMenungguVerifikasi) — kosong berarti asesor itu tidak menerima email.
 var HEAD_USERS = [
   'Username','Nama Lengkap','Password Hash','Aktif','Dibuat Oleh','Dibuat Pada','Direset Pada',
-  'Role','PU Ditugaskan'
+  'Role','PU Ditugaskan','Email'
 ];
 
 // Header tab Assessment & Detail. Tahun dan Jenis diletakkan di akhir
@@ -1046,6 +1049,14 @@ function _updateTemuanFields(findingId, fields, verifikator, callerUsername) {
         if (iUpd0 > -1 && fields && Object.prototype.hasOwnProperty.call(fields,'Status') && statusLama !== fields['Status']) {
           sh.getRange(rowNum, iUpd0+1).setValue(new Date().toISOString());
         }
+        // (P-email-notif) Status baru naik jadi Menunggu Verifikasi -> email asesor pembuat
+        if (fields && fields['Status'] === 'Menunggu Verifikasi' && statusLama !== 'Menunggu Verifikasi') {
+          var iUserMF = head.indexOf('Asesor Username'), iDeskMF = head.indexOf('Deskripsi');
+          _kirimEmailMenungguVerifikasi('temuan', findingId,
+            iPU > -1 ? vals[r][iPU] : '', vals[r][3] /* Lokasi */,
+            iArea > -1 ? vals[r][iArea] : '', iKat > -1 ? vals[r][iKat] : '',
+            iDeskMF > -1 ? vals[r][iDeskMF] : '', iUserMF > -1 ? vals[r][iUserMF] : '');
+        }
         // (P-galeri) Sama seperti closing oleh asesor: kalau admin mengubah status
         // menjadi Close dan ada foto perbaikan, otomatis masuk galeri foto standar.
         var configVersionBaru = null;
@@ -1300,6 +1311,15 @@ function _updateSafetyFields(safetyId, fields, verifikator, callerUsername) {
         if (iUpdS > -1 && fields && Object.prototype.hasOwnProperty.call(fields,'Status') && statusLama !== fields['Status']) {
           sh.getRange(rowNum, iUpdS+1).setValue(new Date().toISOString());
         }
+        // (P-email-notif) Status baru naik jadi Menunggu Verifikasi -> email asesor pembuat
+        if (fields && fields['Status'] === 'Menunggu Verifikasi' && statusLama !== 'Menunggu Verifikasi') {
+          var iUserS = head.indexOf('Asesor Username'), iKatS = head.indexOf('Kategori'),
+              iLokTitikS = head.indexOf('Lokasi Titik'), iDeskS = head.indexOf('Deskripsi'), iLokS = head.indexOf('Lokasi');
+          _kirimEmailMenungguVerifikasi('safety', safetyId,
+            iPU > -1 ? vals[r][iPU] : '', iLokS > -1 ? vals[r][iLokS] : '',
+            iLokTitikS > -1 ? vals[r][iLokTitikS] : '', iKatS > -1 ? vals[r][iKatS] : '',
+            iDeskS > -1 ? vals[r][iDeskS] : '', iUserS > -1 ? vals[r][iUserS] : '');
+        }
         return {ok:true, safetyId: safetyId};
       }
     }
@@ -1437,6 +1457,46 @@ function _filterByTLScope(rows, username) {
     if (role !== 'tindaklanjut') return rows;
     return rows.filter(function (x) { return x['PU'] === puAkun; });
   } catch (e) { return rows; }
+}
+// (P-email-notif) Ambil email domain kantor asesor pemilik username tertentu dari
+// tab Users (kolom 'Email', diisi manual oleh admin). Kosong/tidak ketemu -> ''.
+function _getUserEmail(username) {
+  if (!username) return '';
+  try {
+    var sh = _usersSheet();
+    var row = _findUserRow(sh, username);
+    if (row < 0) return '';
+    var vals = sh.getRange(row, 1, 1, HEAD_USERS.length).getValues()[0];
+    return vals[9] || ''; // kolom Email
+  } catch (e) { return ''; }
+}
+// (P-email-notif) Kirim email notifikasi ke asesor pembuat temuan begitu status
+// naik jadi "Menunggu Verifikasi" — dipanggil dari _updateTemuanFields /
+// _updateSafetyFields saat Tim Tindak Lanjut selesai mengerjakan perbaikan.
+// Terbungkus try/catch TOTAL (dipanggil dari dalam try/catch pemanggilnya juga) —
+// kegagalan kirim email (kuota habis, dsb) TIDAK BOLEH menggagalkan update status
+// itu sendiri, cuma tercatat di log Apps Script.
+// Pengirim: akun Google pemilik project Apps Script ini (processengineeringptpl@gmail.com),
+// otomatis lewat MailApp — tidak perlu konfigurasi tambahan.
+function _kirimEmailMenungguVerifikasi(jenis, itemId, pu, lokasi, areaOrLokasiTitik, kategori, deskripsi, asesorUsername) {
+  try {
+    var email = _getUserEmail(asesorUsername);
+    if (!email) return; // asesor ini belum punya email terdaftar -> lewati diam-diam
+    var judul = 'Perbaikan Temuan ' + (jenis === 'safety' ? 'Safety (K3)' : '5R') + ' Menunggu Verifikasi Anda';
+    var isi =
+      'Halo,\n\n' +
+      'Tim Tindak Lanjut telah menyelesaikan perbaikan untuk temuan berikut dan menunggu verifikasi Anda:\n\n' +
+      'PU         : ' + (pu || '-') + '\n' +
+      'Lokasi     : ' + (lokasi || '-') + '\n' +
+      (jenis === 'safety' ? 'Lokasi Titik: ' : 'Area       : ') + (areaOrLokasiTitik || '-') + '\n' +
+      'Kategori   : ' + (kategori || '-') + '\n' +
+      'Deskripsi  : ' + (deskripsi || '-') + '\n\n' +
+      'Silakan buka menu "Temuan Saya" pada aplikasi Assessment 5R untuk memeriksa foto before/after ' +
+      'dan memutuskan Setujui atau Tolak perbaikan ini.\n\n' +
+      'ID ' + (jenis === 'safety' ? 'Safety' : 'Temuan') + ': ' + itemId + '\n\n' +
+      'Email ini dikirim otomatis oleh sistem Assessment 5R, Direktorat Operasi — PT Pertamina Lubricants.';
+    MailApp.sendEmail({ to: email, subject: judul, body: isi });
+  } catch (e) { Logger.log('Gagal kirim email Menunggu Verifikasi untuk ' + itemId + ': ' + e); }
 }
 function _findUserRow(sh, username) {
   var last = sh.getLastRow();
